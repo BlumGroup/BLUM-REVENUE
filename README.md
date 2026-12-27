@@ -1,13 +1,9 @@
-# BLÜM · Revenue
+# BLÜM · Revenue (demo de Pricing)
 
-Presupuesto trimestral, tarifas recomendadas, aseo semanal e informe diario de Claude para los inmuebles de BLÜM GROUP.
+Módulos de Pricing, Proyecciones, Presupuestos y Aseos sobre BLÜM OS. Se están integrando a la app principal (`blumgroup/blum-os`); cuando termine, este repo se retira.
 
-- **App (este repo, público):** solo `index.html`. Publícalo con GitHub Pages (Settings → Pages → Deploy from branch → `main` / root).
-- **Datos (repo privado `BLUM-REVENUE-DATA`):** `data/state.json` (lo escribe la app), `data/research.json`, `data/market-claude.json` y `data/reports/AAAA-MM-DD.json` (los escribe Claude cada mañana a las 8:23 a. m.).
+- **App:** `os/index.html` (GitHub Pages). La raíz solo redirige a `os/`.
+- **Datos:** repositorio privado `blum-revenue-data`. Los lee y escribe **Apps Script de BLÜM OS** (rutas `pricingLeer` / `pricingEscribir`, solo Admin). La llave de GitHub vive en las Script Properties (`GITHUB_TOKEN_PRICING`); **ningún navegador guarda llaves**.
+- **Robot de referentes:** GitHub Action en el repo privado (`scripts/referentes.mjs`).
 
-## Conectar la app a los datos
-1. Crea un token fine-grained: GitHub → Settings → Developer settings → Fine-grained tokens → Generate. Repository access: **Only select repositories → BLUM-REVENUE-DATA**. Permissions → Repository → **Contents: Read and write**.
-2. Abre la app → Ajustes → **Conectar GitHub** → usuario `BlumGroup`, repo `BLUM-REVENUE-DATA`, token.
-3. El token queda solo en ese navegador. Repite el paso 2 en cada equipo o celular donde uses la app.
-
-No pongas datos en este repo público.
+**No pongas datos en este repo público** (costos, metas, enlaces de propietarios ni llaves).
