@@ -2535,24 +2535,34 @@ function pintarPpto(){
 /* ═════════ Robot de referentes: guarda en el repositorio privado y lee lo que revisa en Airbnb ═════════ */
 const GH_KEY='blum_gh', GH_REPO={owner:'BlumGroup', repo:'blum-revenue-data'};
 let MERC_GH=null, ROBOT=null, SYNC=null, PEND=0, vigT=null, subT=null; const shas={};
-/* La llave de GitHub vive en el servidor (Apps Script). El navegador ya no guarda ninguna: pide los archivos por la API de BLÜM OS. */
+/* Los datos de Pricing viven en BLÜM OS: la configuración en la pestaña "Pricing" del Sheet y lo que lee el robot en Drive.
+   La app los pide con pricingDatos y guarda con pricingGuardar (solo Admin). Ningún navegador guarda llaves.
+   gh() conserva la interfaz anterior (rutas de archivos) para no tocar el resto del motor. */
 const GH_ARCH={'data/os-tarifas.json':'tarifas','data/os-referentes.json':'referentes','data/os-mercado.json':'mercado','data/os-robot.json':'robot','data/research.json':'research'};
-let GH_OK=null, GH_ERR='', GH_AVISO=false;   // null = sin probar · true/false según el servidor
+let GH_OK=null, GH_ERR='', GH_AVISO=false, PDAT=null, PDAT_T=0;
 function ghCfg(){ return esAdmin() && GH_OK!==false ? { servidor:true } : null; }
 try { localStorage.removeItem(GH_KEY); } catch(e){}   // borra llaves viejas guardadas en este navegador
 // El 706 cambió de id (la propiedad duplicada pr2m4h3drf quedó inactiva): migra lo guardado en este navegador
 try { const t=JSON.parse(localStorage.getItem(T_KEY)||'null'); if (t&&t.props&&t.props.pr2m4h3drf){ if (!t.props.prsd46u2dd) { t.props.prsd46u2dd=t.props.pr2m4h3drf; t.props.prsd46u2dd.nombre='Grand Plaza 85 · 706'; } delete t.props.pr2m4h3drf; localStorage.setItem(T_KEY, JSON.stringify(t)); } } catch(e){}
 const b64dec=s=>new TextDecoder().decode(Uint8Array.from(atob(String(s).replace(/\s/g,'')), ch=>ch.charCodeAt(0)));
 const b64enc=s=>{ const b=new TextEncoder().encode(s); let o=''; for (let i=0;i<b.length;i+=0x8000) o+=String.fromCharCode.apply(null, b.subarray(i,i+0x8000)); return btoa(o); };
+function pricingDatos(forzar){ if (!forzar && PDAT && Date.now()-PDAT_T<20000) return PDAT;
+  PDAT_T=Date.now(); PDAT=api('pricingDatos', {}).catch(e=>{ PDAT=null; throw e; }); return PDAT; }
 async function gh(path, opt){ opt=opt||{}; const archivo=GH_ARCH[path]; if (!archivo) throw new Error('Archivo no permitido');
-  if (!ghCfg()) throw new Error('El robot de referentes no está conectado');
+  if (!ghCfg()) throw new Error('Pricing no está disponible');
   try {
-    if (opt.method==='PUT') { const r=await api('pricingEscribir', { archivo, contenido: JSON.parse(b64dec(opt.body.content)), sha: opt.body.sha||null }); GH_OK=true; return { content:{ sha:r.sha } }; }
-    const r=await api('pricingLeer', { archivo }); GH_OK=true;
-    if (r.contenido===null) return null;
-    return opt.raw ? r.contenido : { sha:r.sha, content:b64enc(JSON.stringify(r.contenido)) };
-  } catch(e){ if (/no está conectado en el servidor/.test(e.message)) GH_OK=false;
-    GH_ERR=e.message; if (!GH_AVISO) { GH_AVISO=true; setTimeout(()=>toast('Datos de pricing: '+e.message, true), 300); } throw e; } }
+    if (opt.method==='PUT') {
+      if (archivo==='referentes') return { content:{ sha:'-' } };   // los enlaces viajan dentro de las tarifas; el robot los lee del Sheet
+      const r=await api('pricingGuardar', { contenido: JSON.parse(b64dec(opt.body.content)), version: opt.body.sha||null }); GH_OK=true; PDAT=null;
+      return { content:{ sha:r.version } };
+    }
+    const d=await pricingDatos(archivo==='tarifas'); GH_OK=true; GH_ERR='';
+    const contenido = archivo==='tarifas' ? d.tarifas : archivo==='referentes' ? null : d[archivo];
+    if (contenido==null) return null;
+    return opt.raw ? contenido : { sha:d.version, content:b64enc(JSON.stringify(contenido)) };
+  } catch(e){ if (/Acción desconocida/.test(e.message)) GH_OK=false;
+    GH_ERR=/Acción desconocida/.test(e.message) ? 'Falta instalar la versión nueva de Apps Script (Pricing.gs y Api.gs)' : e.message;
+    if (!GH_AVISO) { GH_AVISO=true; setTimeout(()=>toast('Datos de pricing: '+GH_ERR, true), 300); } throw e; } }
 function avisoGhHtml(){ return GH_ERR ? '<div class="card" style="border-left:4px solid var(--red);margin-bottom:14px"><b>No se pudieron cargar los datos del robot.</b><p class="nota-p" style="margin-top:6px">'+esc(GH_ERR)+'. Mientras tanto no cambies costos ni referentes: se guardarían solo en este navegador.</p></div>' : ''; }
 async function ghLeer(path){ const j=await gh(path); shas[path]=j?j.sha:null; return j?JSON.parse(b64dec(j.content)):null; }
 async function ghEscribir(path, obj, msg){
@@ -2582,7 +2592,7 @@ async function subirReferentes(){ const d=datosT(), out={ actualizado:new Date()
   await ghEscribir('data/os-referentes.json', out, 'BLÜM OS: referentes actualizados'); }
 async function guardarT(d){ const antes=linksDe(TAR); TAR=d; try { localStorage.setItem(T_KEY, JSON.stringify(d)); } catch(e){ throw new Error('No se pudo guardar en este navegador'); }
   if (!ghCfg()) { if (linksDe(d)!==antes) setTimeout(conectarRobot, 900); return; } subirTar();
-  if (linksDe(d)!==antes) { try { await subirReferentes(); PEND=Date.now(); vigilarRobot(); setTimeout(()=>toast('El robot ya está revisando tus referentes en Airbnb. En unos 5 minutos aparecen aquí.'), 1500); }
+  if (linksDe(d)!==antes) { try { await subirReferentes(); setTimeout(()=>toast('Guardado. El robot revisa los referentes nuevos en su próxima pasada (normalmente en las próximas 2 a 3 horas).'), 1500); }
     catch(e){ setTimeout(()=>toast('Guardado, pero no se pudo avisar al robot: '+e.message, true), 1500); } } }
 function repintar(){ rev=null; const vis=document.querySelector('section:not(.oculto)'), id=vis&&vis.id;
   if (id==='m-ppto') cargarPpto(true); else if (id==='m-proy') cargarProy(true); else if (id==='m-pricing') cargarPricing(true); }
@@ -2628,10 +2638,10 @@ async function guardarT(d, motivo){
   const cambiaLinks=linksDe(d)!==antes, delForm=/^Referentes y costos/.test(motivo||'');
   if (!ghCfg()) { if (cambiaLinks||delForm) setTimeout(conectarRobot, 900); return; }
   if (delForm) {           // el formulario sube en el acto y siempre avisa al robot
-    clearTimeout(subT); await subirTarAhora(); await subirReferentes(); PEND=Date.now(); vigilarRobot();
-    setTimeout(()=>toast('Enviado al robot: revisando tus referentes en Airbnb. En unos 5 minutos aparecen aquí.'), 1800); return; }
+    clearTimeout(subT); await subirTarAhora();
+    setTimeout(()=>toast('Guardado. El robot revisa los referentes nuevos en su próxima pasada (normalmente en las próximas 2 a 3 horas).'), 1800); return; }
   subirTar();
-  if (cambiaLinks) { try { await subirReferentes(); PEND=Date.now(); vigilarRobot(); } catch(e){ setTimeout(()=>toast('No se pudo avisar al robot: '+e.message, true), 1500); } }
+  if (cambiaLinks) setTimeout(()=>toast('El robot revisa los referentes nuevos en su próxima pasada (normalmente en las próximas 2 a 3 horas).'), 1500);
 }
 /* si otra pestaña guarda, esta se actualiza y no pisa sus datos */
 window.addEventListener('storage', e=>{ if (e.key===T_KEY){ TAR=null; cargarTar(); try { repintar(); } catch(x){} } });
@@ -2640,9 +2650,16 @@ const _sincronizarBase=sincronizar;
 sincronizar=async function(forzar){ const r=await _sincronizarBase(forzar); try {
   if (ghCfg()) { if (localStorage.getItem('blum_tar_pend')) subirTarAhora().catch(e=>console.warn(e));
     const hoyB=hoy(), hora=Number(new Date().toLocaleString('en-US',{hour:'numeric',hour12:false,timeZone:'America/Bogota'}));
-    if (ROBOT && ROBOT.fecha && ROBOT.fecha<hoyB && hora>=7 && localStorage.getItem('blum_robot_dia')!==hoyB) { localStorage.setItem('blum_robot_dia', hoyB); subirReferentes().then(()=>{ PEND=Date.now(); vigilarRobot(); }).catch(e=>console.warn(e)); } } } catch(e){}
+    if (ROBOT && ROBOT.fecha && ROBOT.fecha<hoyB && hora>=7 && localStorage.getItem('blum_robot_dia')!==hoyB) { localStorage.setItem('blum_robot_dia', hoyB);  } } } catch(e){}
   return r; };
 
+
+/* ═════════ Demo en solo consulta: los cambios y los presupuestos fijos se hacen en BLÜM OS ═════════ */
+guardarT = async function(){ if (!window.__demoAviso) { window.__demoAviso=1; toast('Este demo es solo de consulta: haz los cambios en BLÜM OS → Pricing', true); } };
+subirTar = function(){}; subirTarAhora = async function(){};
+try { localStorage.removeItem('blum_tar_pend'); } catch(e){}
+(function(){ const b=document.createElement('div'); b.innerHTML='Versión anterior, solo de consulta. Las cifras oficiales (reglas nuevas, pagos reales) están en <a href="https://blumgroup.github.io/blum-os/#pricing" style="color:#fff;text-decoration:underline">BLÜM OS → Pricing</a>.';
+  b.style.cssText='position:sticky;top:0;z-index:100;background:#8A6D00;color:#fff;font-size:.82rem;padding:8px 14px;text-align:center'; document.body.prepend(b); })();
 </script>
 </body>
 </html>
